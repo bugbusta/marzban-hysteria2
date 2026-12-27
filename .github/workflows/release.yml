@@ -19,9 +19,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Xray and Hysteria 2 (same pinned versions as the image)
+        run: |
+          arg() { sed -n "s/^ARG $1=//p" Dockerfile; }
+          sudo python3 scripts/fetch_core.py "https://github.com/XTLS/Xray-core/releases/download/v$(arg XRAY_VERSION)/Xray-linux-64.zip" "$(arg XRAY_SHA256_AMD64)" \
+            --zip xray=/usr/local/bin/xray geoip.dat=/usr/local/share/xray/geoip.dat geosite.dat=/usr/local/share/xray/geosite.dat
+          sudo python3 scripts/fetch_core.py "https://github.com/apernet/hysteria/releases/download/app%2Fv$(arg HYSTERIA_VERSION)/hysteria-linux-amd64" "$(arg HYSTERIA_SHA256_AMD64)" \
+            --file /usr/local/bin/hysteria
       - name: Test
         run: |
-          pip install -r requirements.txt
+          pip install "setuptools<81" -r requirements.txt
           pip install pytest pytest-asyncio httpx
           python -m pytest -q -W ignore
       - name: Package
