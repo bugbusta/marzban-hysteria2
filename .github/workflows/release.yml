@@ -30,7 +30,9 @@ jobs:
         run: |
           pip install "setuptools<81" -r requirements.txt
           pip install pytest pytest-asyncio httpx
-          python -m pytest -q -W ignore
+          python -m pytest -q -W ignore tests
+          # the bot has its own config module and every file sets its own environment: one process each
+          for f in integrations/gdrive-bot/tests/test_*.py; do python -m pytest -q -W ignore "$f"; done
       - name: Package
         run: |
           ver="$(tr -d ' \r\n' < VERSION)"

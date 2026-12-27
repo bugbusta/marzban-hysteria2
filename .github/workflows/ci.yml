@@ -26,4 +26,7 @@ jobs:
         run: |
           for f in install.sh scripts/*.sh; do bash -n "$f"; done
       - name: Tests
-        run: python -m pytest -q -W ignore
+        run: |
+          python -m pytest -q -W ignore tests
+          # the bot has its own config module and every file sets its own environment: one process each
+          for f in integrations/gdrive-bot/tests/test_*.py; do python -m pytest -q -W ignore "$f"; done
