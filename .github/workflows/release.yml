@@ -1,0 +1,39 @@
+# Push a tag like v1.7.1 (VERSION must contain exactly 1.7.1) and this builds the release the panel's auto-updater downloads:
+#   marzban-hysteria2-<version>.tar.gz  +  marzban-hysteria2-<version>.tar.gz.sha256
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: VERSION must match the tag
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver="$(tr -d ' \r\n' < VERSION)"
+          [ "$tag" = "$ver" ] || { echo "tag $tag != VERSION $ver"; exit 1; }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: |
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio httpx
+          python -m pytest -q -W ignore
+      - name: Package
+        run: |
+          ver="$(tr -d ' \r\n' < VERSION)"
+          top="marzban-hysteria2-$ver"
+          mkdir -p /tmp/pkg && rsync -a --exclude .git --exclude node_modules --exclude __pycache__ --exclude '*.pyc' --exclude .pytest_cache --exclude google_api_seed.json --exclude recovery_links.json ./ "/tmp/pkg/$top/"
+          tar -C /tmp/pkg -czf "$top.tar.gz" "$top"
+          sha256sum "$top.tar.gz" | awk '{print $1}' > "$top.tar.gz.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="$(tr -d ' \r\n' < VERSION)"
+          gh release create "$GITHUB_REF_NAME" "marzban-hysteria2-$ver.tar.gz" "marzban-hysteria2-$ver.tar.gz.sha256" --title "$GITHUB_REF_NAME" --generate-notes

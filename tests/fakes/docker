@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Minimal fake `docker` for testing scripts/marzban-update.sh without a daemon.
+State lives in $FAKE_DOCKER_DIR. It really runs the staged source's `alembic upgrade head` (against the live DB on `up`,
+against the rehearsal copy on `run`) so data safety is exercised for real; only containers/images are simulated.
+Failure injection (env): FAKE_FAIL_BUILD=1, FAKE_FAIL_MIGRATE=1 (rehearsal), FAKE_UNHEALTHY_TAG=<tag>, FAKE_BUILD_SECONDS=n."""
+import json, os, re, shutil, signal, subprocess, sys, time
+
+D = os.environ["FAKE_DOCKER_DIR"]
+os.makedirs(D, exist_ok=True)
+ST = os.path.join(D, "state.json")
+
+
+def load():
+    try:
+        return json.load(open(ST))
+    except Exception:
+        return {"images": {}, "running": None, "pid": None, "log": []}
+
+
+def save(s):
+    json.dump(s, open(ST, "w"))
+
+
+def rec(s, *a):
+    s["log"].append(" ".join(a))
+
+
+def envfile(compose):
+    env = {}
+    p = os.path.join(os.path.dirname(compose), ".env")
+    for line in open(p):
+        m = re.match(r'\s*([A-Z_0-9]+)\s*=\s*"?([^"\n]*)"?', line)
+        if m:
+            env[m.group(1)] = m.group(2)
+    return env
+
+
+def host_path(url):
+    data_dir = os.environ["DATA_DIR"]
+    return url.split("sqlite:///", 1)[1].replace("/var/lib/marzban/", data_dir + "/", 1)
+
+
+def stop_server(s):
+    if s.get("pid"):
+        try:
+            os.kill(s["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    s["pid"] = None
+    s["running"] = None
+
+
+def start(s, compose):
+    text = open(compose).read()
+    m = re.search(r"image:\s*(marzban-hysteria2:\S+)", text)
+    tag = m.group(1) if m else "marzban-hysteria2:local"
+    stop_server(s)
+    env = envfile(compose)
+    src = s["images"].get(tag, {}).get("src")
+    if src and "db.sqlite3" in env.get("SQLALCHEMY_DATABASE_URL", ""):
+        e = {**os.environ, "SQLALCHEMY_DATABASE_URL": "sqlite:///" + host_path(env["SQLALCHEMY_DATABASE_URL"])}
+        subprocess.run(["alembic", "upgrade", "head"], cwd=src, env=e, capture_output=True)  # like the image CMD; errors do not stop the app
+    if os.environ.get("FAKE_UNHEALTHY_TAG") == tag:
+        s["running"] = tag
+        return
+    web = os.path.join(D, "web", "dashboard")
+    os.makedirs(web, exist_ok=True)
+    open(os.path.join(web, "index.html"), "w").write("ok " + tag)
+    p = subprocess.Popen([sys.executable, "-m", "http.server", env.get("UVICORN_PORT", "8000"), "--bind", "127.0.0.1", "-d", os.path.join(D, "web")],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    s["pid"] = p.pid
+    s["running"] = tag
+    time.sleep(0.6)
+
+
+a = sys.argv[1:]
+s = load()
+rec(s, *a)
+out = 0
+if a[:2] == ["compose", "version"]:
+    pass
+elif a and a[0] == "compose":
+    compose = a[a.index("-f") + 1]
+    rest = a[a.index("-p") + 2:]
+    cmd = rest[0]
+    if cmd == "ps":
+        if s["running"]:
+            print("fakecid")
+    elif cmd == "up":
+        start(s, compose)
+    elif cmd in ("stop", "down"):
+        hook = os.path.join(D, "on-stop.sh")          # a test's chance to change something right before the old panel stops
+        if os.path.exists(hook):
+            subprocess.run(["bash", hook]); os.remove(hook)
+        stop_server(s)
+    elif cmd == "exec":
+        pass
+elif a[0] == "inspect":
+    fmt = a[2]
+    print("0" if "RestartCount" in fmt else "sha256:" + (s["running"] or "none"))
+elif a[:2] == ["image", "inspect"]:
+    tag = a[-1]
+    print("sha256:" + tag) if tag in s["images"] else sys.exit(1)
+elif a[0] == "tag":
+    src = a[1].replace("sha256:", "")
+    meta = s["images"].get(src) or s["images"].get("marzban-hysteria2:" + src.split(":")[-1]) or next(iter(s["images"].values()), {})
+    s["images"][a[2]] = dict(meta)
+elif a[0] == "images":
+    for t in s["images"]:
+        print(t)
+elif a[0] in ("rmi",):
+    s["images"].pop(a[1], None)
+elif a[:2] == ["image", "prune"] or a[0] == "info":
+    if a[0] == "info":
+        print("/var/lib/docker")
+elif a[0] == "build":
+    tag = a[a.index("-t") + 1]
+    time.sleep(float(os.environ.get("FAKE_BUILD_SECONDS", "0")))
+    if os.environ.get("FAKE_FAIL_BUILD"):
+        print("build failed", file=sys.stderr)
+        save(s)
+        sys.exit(1)
+    srcdir = os.path.join(D, "img-" + re.sub(r"\W", "_", tag))
+    shutil.rmtree(srcdir, ignore_errors=True)
+    shutil.copytree(a[-1], srcdir)
+    s["images"][tag] = {"src": srcdir}
+elif a[0] == "run":
+    tag = a[a.index("--entrypoint") + 2:][0] if False else None
+    i = a.index("-c")
+    script = a[i + 1]
+    tag = a[i - 1]
+    vol = a[a.index("-v") + 1].split(":")
+    envs = {}
+    for j, x in enumerate(a):
+        if x == "-e":
+            k, _, v = a[j + 1].partition("=")
+            envs[k] = v
+    src = s["images"][tag]["src"]
+    script = script.replace("/tmp/", os.path.join(D, "tmp_")).replace("/code", src).replace("/rehearse", vol[0])
+    envs = {k: v.replace("/rehearse", vol[0]) for k, v in envs.items()}
+    if os.environ.get("FAKE_FAIL_MIGRATE"):
+        print("simulated migration failure")
+        save(s)
+        sys.exit(21)
+    r = subprocess.run(["bash", "-c", script], env={**os.environ, **envs, "PYTHONPATH": src}, cwd=src)
+    out = r.returncode
+save(s)
+sys.exit(out)

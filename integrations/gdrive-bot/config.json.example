@@ -1,0 +1,14 @@
+{
+  "bot_token": "123456789:BOT_TOKEN_BURAYA",
+  "admin_ids": [123456789],
+  "marzban_base_url": "https://panel.example.com:8000",
+  "marzban_username": "admin",
+  "marzban_password": "PAROLA",
+  "google_api_key": "GOOGLE_API_KEY",
+  "gdrive_auth_mode": "oauth",
+  "update_interval_minutes": 30,
+  "bot_language": "tr",
+  "bot_db_path": null,
+  "include_happ_headers": true,
+  "onboarding_done": false
+}

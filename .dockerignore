@@ -1,0 +1,26 @@
+**/node_modules
+*.log
+*.md
+*.pyc
+*.pyd
+*.pyo
+.docker*
+.env*
+.git*
+.idea
+.venv
+.vscode
+Dockerfile*
+__pycache__
+db.sqlite3
+db.sqlite3-journal
+docker-compose*.yml
+v2ray-core
+venv
+xray-core
+
+# private data: never part of an image layer (the installer hands both files over through the data directory)
+google_api_seed.json
+google_api_seed.json.applied
+**/recovery_links.json
+app/dashboard/stats.html
